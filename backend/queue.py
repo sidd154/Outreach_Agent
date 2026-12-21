@@ -7,7 +7,7 @@ from backend.models.workspace import Workspace
 from backend.models.email import GeneratedEmail, AuditLog
 from backend.agents.researcher import run_researcher
 from backend.agents.copywriter import run_copywriter
-from backend.services.resend_sender import _decrypt
+from backend.services.llm import resolve_llm
 
 async def enqueue_generation_job(
     lead_id: UUID,
@@ -34,13 +34,14 @@ async def enqueue_generation_job(
         await db.refresh(lead)
         await db.refresh(workspace)
 
-        api_key = _decrypt(workspace.openai_api_key_encrypted) if workspace.openai_api_key_encrypted else None
-        
+        llm = resolve_llm(workspace)
+
         research = await run_researcher(
             website=lead.website,
             org_name=lead.org_name,
-            api_key=api_key,
-            model=workspace.openai_model
+            api_key=llm.api_key,
+            model=llm.model,
+            base_url=llm.base_url
         )
         lead.hook = research.hook
         lead.motto_found = research.motto
@@ -75,8 +76,14 @@ async def enqueue_generation_job(
             "local_context": workspace.local_context,
             "cta": workspace.cta,
             "custom_instructions": workspace.custom_instructions,
-            "openai_api_key": api_key,
-            "openai_model": workspace.openai_model
+            "email_signoff": workspace.email_signoff,
+            "first_para_instructions": workspace.first_para_instructions,
+            "second_para_instructions": workspace.second_para_instructions,
+            "llm_provider": llm.provider,
+            "llm_base_url": llm.base_url,
+            "llm_extra_body": llm.extra_body,
+            "openai_api_key": llm.api_key,
+            "openai_model": llm.model
         }
 
         variation_group_id = uuid4() if num_variations > 1 else None

@@ -37,7 +37,6 @@ of this example email, but do not copy its content:
     pains = ", ".join(workspace_data.get("pain_points") or []) if workspace_data.get("pain_points") else "efficiency"
     
     tone = workspace_data.get("tone") or "formal and respectful"
-    tone = workspace_data.get("tone") or "formal and respectful"
     email_length = workspace_data.get("email_length") or "medium (120-200 words)"
     language = workspace_data.get("language") or "English"
 
@@ -150,7 +149,12 @@ async def run_copywriter(
     try:
         api_key = workspace_data.get("openai_api_key")
         model = workspace_data.get("openai_model")
-        raw = await _call_openai_with_retry(system, user, max_tokens=800, api_key=api_key, model=model)
+        base_url = workspace_data.get("llm_base_url")
+        extra_body = workspace_data.get("llm_extra_body")
+        raw = await _call_openai_with_retry(
+            system, user, max_tokens=800,
+            api_key=api_key, model=model, base_url=base_url, extra_body=extra_body
+        )
         parsed = _safe_parse_json(raw)
         if parsed and "subject" in parsed and "body" in parsed:
             return EmailDraft(subject=parsed["subject"], body=parsed["body"])

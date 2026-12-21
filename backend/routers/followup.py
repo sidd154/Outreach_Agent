@@ -12,7 +12,8 @@ from backend.models.email import GeneratedEmail
 from backend.models.reply import ReplyEvent
 from backend.auth import get_current_workspace
 from backend.agents import _call_openai_with_retry, _safe_parse_json
-from backend.services.resend_sender import _decrypt, ResendEmailSender
+from backend.services.llm import resolve_llm
+from backend.services.resend_sender import ResendEmailSender
 from backend.config import settings
 
 router = APIRouter()
@@ -106,11 +107,9 @@ async def generate_followups(
     if not lead_ids:
         return {"status": "success", "drafts_generated": 0, "message": "No leads found to generate follow-ups."}
         
-    api_key = _decrypt(workspace.openai_api_key_encrypted) if workspace.openai_api_key_encrypted else None
-    if not api_key:
-        api_key = settings.openai_api_key
-    if not api_key:
-        raise HTTPException(400, "Please configure your OpenAI API Key first.")
+    llm = resolve_llm(workspace)
+    if not llm.api_key:
+        raise HTTPException(400, "Please configure an AI provider (OpenAI or Ollama) first.")
         
     drafts_count = 0
     
@@ -165,7 +164,11 @@ STRICT RULES:
             user_prompt = f"Draft a follow-up email to {lead.contact_name or 'there'} at {lead.org_name or 'your company'}."
             
             try:
-                raw = await _call_openai_with_retry(system_prompt, user_prompt, max_tokens=300, api_key=api_key, model=workspace.openai_model)
+                raw = await _call_openai_with_retry(
+                    system_prompt, user_prompt, max_tokens=300,
+                    api_key=llm.api_key, model=llm.model, base_url=llm.base_url,
+                    extra_body=llm.extra_body
+                )
                 parsed = _safe_parse_json(raw)
                 if parsed and "subject" in parsed and "body" in parsed:
                     # De-select older drafts

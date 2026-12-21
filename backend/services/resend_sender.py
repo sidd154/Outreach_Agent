@@ -2,8 +2,11 @@ from dataclasses import dataclass
 import logging
 import asyncio
 import uuid
+import httpx
 from backend.models.workspace import Workspace
 from backend.config import settings
+
+RESEND_API_URL = "https://api.resend.com"
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +32,23 @@ def _decrypt(value: str) -> str:
     return Fernet(settings.encryption_key.encode()).decrypt(
         value.encode()
     ).decode()
+
+def _split_addresses(value: str | None) -> list[str]:
+    if not value:
+        return []
+    return [part.strip() for part in value.split(",") if part.strip()]
+
+
+def _inject_tracking_pixel(html_body: str, email_id) -> str:
+    pixel_url = f"{settings.backend_url}/api/track/open/{email_id}"
+    pixel_tag = (
+        f'<img src="{pixel_url}" width="1" height="1" '
+        'style="display:none !important; width:1px; height:1px; border:0;" alt="" />'
+    )
+    if "</body>" in html_body:
+        return html_body.replace("</body>", f"{pixel_tag}</body>")
+    return f"{html_body}{pixel_tag}"
+
 
 def _text_to_html(text: str) -> str:
     escaped = (text
@@ -65,108 +85,92 @@ class ResendEmailSender:
         body_text: str,
         **kwargs
     ) -> SendResult:
-
         api_key = self._get_api_key()
+        if not api_key:
+            return SendResult(
+                success=False,
+                error="Resend API key is not configured. Add one in Settings.",
+            )
+
         from_email = self.workspace.resend_from_email or settings.default_from_email
         from_name = (
-            self.workspace.smtp_from_name or
-            self.workspace.resend_from_name or
-            self.workspace.name or
-            settings.default_from_name or
-            ""
+            self.workspace.resend_from_name
+            or self.workspace.name
+            or settings.default_from_name
+            or ""
         )
 
-        # Check if SMTP is configured (workspace-level first, then global settings fallback)
-        smtp_host = self.workspace.smtp_host or settings.smtp_host
-        smtp_port = int(self.workspace.smtp_port or 587) if self.workspace.smtp_host else int(settings.smtp_port or 587)
-        smtp_username = self.workspace.smtp_username or settings.smtp_username
-        smtp_password = None
-        if self.workspace.smtp_host and self.workspace.smtp_password_encrypted:
-            try:
-                smtp_password = _decrypt(self.workspace.smtp_password_encrypted)
-            except Exception:
-                pass
-        else:
-            smtp_password = settings.smtp_password or None
+        html_body = _text_to_html(body_text)
+        email_id = kwargs.get("email_id")
+        if email_id:
+            html_body = _inject_tracking_pixel(html_body, email_id)
 
-        smtp_from_email = self.workspace.smtp_from_email or settings.smtp_from_email or smtp_username or from_email
-        smtp_from_name = self.workspace.smtp_from_name or settings.smtp_from_name or from_name
+        payload = {
+            "from": f"{from_name} <{from_email}>" if from_name else from_email,
+            "to": _split_addresses(to_address),
+            "subject": subject,
+            "text": body_text,
+            "html": html_body,
+        }
+        cc_address = kwargs.get("cc")
+        if cc_address:
+            payload["cc"] = _split_addresses(cc_address)
+        headers = kwargs.get("headers")
+        if headers:
+            payload["headers"] = headers
 
-        if smtp_host:
-            import smtplib
-            import uuid
-            from email.mime.multipart import MIMEMultipart
-            from email.mime.text import MIMEText
-            from email.utils import make_msgid
+        try:
+            async with httpx.AsyncClient(timeout=20) as client:
+                response = await client.post(
+                    f"{RESEND_API_URL}/emails",
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json=payload,
+                )
+            data = response.json() if response.content else {}
+            if response.status_code in (200, 201) and data.get("id"):
+                return SendResult(success=True, email_id=data["id"])
+            message = (
+                data.get("message")
+                or data.get("error")
+                or f"Resend returned {response.status_code}"
+            )
+            logger.error(f"Resend error sending to {to_address}: {message}")
+            return SendResult(success=False, error=message)
+        except Exception as e:
+            logger.error(f"Resend request failed for {to_address}: {e}")
+            return SendResult(success=False, error=str(e))
 
-            # Generate a unique Message-ID for tracking via MDN receipts
-            domain = smtp_from_email.split("@")[1] if smtp_from_email and "@" in smtp_from_email else "localhost"
-            message_id = make_msgid(domain=domain)
 
-            msg = MIMEMultipart('alternative')
-            msg['Subject'] = subject
-            msg['From'] = f"{smtp_from_name} <{smtp_from_email}>" if smtp_from_name else smtp_from_email
-            msg['To'] = to_address
-            cc_address = kwargs.get("cc")
-            if cc_address:
-                msg['Cc'] = cc_address
-            msg['Message-ID'] = message_id
+async def validate_resend_key(api_key: str) -> tuple[bool, str]:
+    if not api_key:
+        return False, "API key is empty"
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.get(
+                f"{RESEND_API_URL}/domains",
+                headers={"Authorization": f"Bearer {api_key}"},
+            )
+        if response.status_code in (200, 201):
+            return True, "API key verified"
+        detail = ""
+        try:
+            body = response.json()
+            detail = body.get("message") or body.get("error") or ""
+        except Exception:
+            detail = ""
+        if response.status_code in (400, 401, 403):
+            return False, detail or "Invalid Resend API key"
+        return False, detail or f"Resend returned HTTP {response.status_code}"
+    except Exception as e:
+        return False, f"Could not reach Resend: {e}"
 
-            # Request MDN read receipt — recipient's email client will send an auto-reply when read
-            if smtp_from_email:
-                msg['Disposition-Notification-To'] = smtp_from_email
-                msg['Read-Receipt-To'] = smtp_from_email
-                msg['Reply-To'] = smtp_from_email
-
-            headers = kwargs.get("headers")
-            if headers:
-                for k, v in headers.items():
-                    msg[k] = v
-
-            part1 = MIMEText(body_text, 'plain')
-            msg.attach(part1)
-
-            html_body = _text_to_html(body_text)
-            email_id = kwargs.get("email_id")
-            if email_id:
-                pixel_url = f"{settings.backend_url}/api/track/open/{email_id}"
-                pixel_tag = f'<img src="{pixel_url}" width="1" height="1" style="display:none !important; width:1px; height:1px; border:0;" alt="" />'
-                if "</body>" in html_body:
-                    html_body = html_body.replace("</body>", f"{pixel_tag}</body>")
-                else:
-                    html_body = f"{html_body}{pixel_tag}"
-
-            part2 = MIMEText(html_body, 'html')
-            msg.attach(part2)
-
-            try:
-                loop = asyncio.get_event_loop()
-                def _send():
-                    if smtp_port == 465:
-                        server = smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=15)
-                    else:
-                        server = smtplib.SMTP(smtp_host, smtp_port, timeout=15)
-                        server.starttls()
-                    
-                    if smtp_username and smtp_password:
-                        server.login(smtp_username, smtp_password)
-                    
-                    recipients = [e.strip() for e in to_address.split(",") if e.strip()]
-                    cc_recipients = [e.strip() for e in cc_address.split(",") if e.strip()] if cc_address else []
-                    all_recipients = recipients + cc_recipients
-                    server.sendmail(smtp_from_email, all_recipients, msg.as_string())
-                    server.quit()
-
-                await loop.run_in_executor(None, _send)
-                return SendResult(success=True, email_id=f"smtp-{uuid.uuid4().hex}", message_id=message_id)
-            except Exception as e:
-                logger.error(f"SMTP error sending to {to_address}: {e}")
-                return SendResult(success=False, error=str(e))
-
-        return SendResult(success=False, error="Outbound SMTP is not configured. Please set up SMTP in settings.")
 
 async def verify_resend_key(api_key: str) -> bool:
-    return False
+    valid, _ = await validate_resend_key(api_key)
+    return valid
 
 async def send_reply_via_resend(workspace: Workspace, reply, subject: str, body: str) -> bool:
     sender = ResendEmailSender(workspace)

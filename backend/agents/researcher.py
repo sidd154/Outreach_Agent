@@ -20,7 +20,13 @@ class ResearchResult:
     company_language: Optional[str] = None   # exact phrases/words they use
     apparent_pain: Optional[str] = None      # problems they seem to be solving
 
-async def _extract_from_text(text: str, org_name: str, api_key: str | None = None, model: str | None = None) -> ResearchResult:
+async def _extract_from_text(
+    text: str,
+    org_name: str,
+    api_key: str | None = None,
+    model: str | None = None,
+    base_url: str | None = None
+) -> ResearchResult:
     prompt = f"""You are a B2B sales researcher. Analyse this website content for "{org_name}" and extract deep personalization intelligence.
 
 WEBSITE TEXT:
@@ -37,7 +43,7 @@ Return ONLY this JSON (no markdown, no explanation):
   "apparent_pain": "What customer problem are they solving? What pain does their product address?"
 }}"""
 
-    raw = await _call_openai(prompt, max_tokens=600, api_key=api_key, model=model)
+    raw = await _call_openai(prompt, max_tokens=600, api_key=api_key, model=model, base_url=base_url)
     parsed = _safe_parse_json(raw)
     if parsed:
         return ResearchResult(
@@ -52,10 +58,16 @@ Return ONLY this JSON (no markdown, no explanation):
         )
     return ResearchResult(None, None, text[:6000])
 
-async def run_researcher(website: str, org_name: Optional[str] = None, api_key: str | None = None, model: str | None = None) -> ResearchResult:
+async def run_researcher(
+    website: str,
+    org_name: Optional[str] = None,
+    api_key: str | None = None,
+    model: str | None = None,
+    base_url: str | None = None
+) -> ResearchResult:
     if not website:
         return ResearchResult(None, None, None)
-    
+
     try:
         async with AsyncWebCrawler(verbose=False) as crawler:
             result = await asyncio.wait_for(
@@ -65,9 +77,9 @@ async def run_researcher(website: str, org_name: Optional[str] = None, api_key: 
             if not result or len(result.markdown) < 50:
                 logger.warning(f"Crawl result too short or empty for {website}")
                 return ResearchResult(None, None, None)
-            
+
             logger.info(f"Crawled {website}: {len(result.markdown)} chars")
-            return await _extract_from_text(result.markdown, org_name or website, api_key, model)
+            return await _extract_from_text(result.markdown, org_name or website, api_key, model, base_url)
     except Exception as e:
         logger.warning(f"Research failed for {website}: {e}")
         return ResearchResult(None, None, None)

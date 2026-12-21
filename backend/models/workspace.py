@@ -48,8 +48,14 @@ class Workspace(Base):
     login_password: Mapped[str | None] = mapped_column(String(255), default="PixelOutreach!2026")
 
     # AI
+    llm_provider: Mapped[str | None] = mapped_column(String(50), nullable=True)
     openai_api_key_encrypted: Mapped[str | None] = mapped_column(String, nullable=True)
     openai_model: Mapped[str | None] = mapped_column(String(100), default="gpt-4o-mini")
+
+    # Ollama (OpenAI-compatible endpoint)
+    ollama_base_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    ollama_api_key_encrypted: Mapped[str | None] = mapped_column(String, nullable=True)
+    ollama_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     # SMTP Settings
     smtp_host: Mapped[str | None] = mapped_column(String(255), nullable=True)
