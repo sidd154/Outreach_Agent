@@ -153,24 +153,23 @@ Rewrite the email following the instruction exactly. Return ONLY valid JSON in t
 Do not include any other text, explanation, or markdown. Just the JSON."""
 
     try:
-        from backend.services.resend_sender import _decrypt
+        from backend.services.llm import resolve_llm
         from openai import AsyncOpenAI
 
-        api_key = None
-        if workspace.openai_api_key_encrypted:
-            api_key = _decrypt(workspace.openai_api_key_encrypted)
-        from backend.config import settings as cfg
-        api_key = api_key or cfg.openai_api_key
-        if not api_key:
-            raise HTTPException(400, "OpenAI API key not configured")
+        llm = resolve_llm(workspace)
+        if not llm.api_key:
+            raise HTTPException(400, "AI provider not configured")
 
-        model = workspace.openai_model or cfg.openai_model or "gpt-4o-mini"
-        client = AsyncOpenAI(api_key=api_key)
+        if llm.base_url:
+            client = AsyncOpenAI(api_key=llm.api_key, base_url=llm.base_url)
+        else:
+            client = AsyncOpenAI(api_key=llm.api_key)
         response = await client.chat.completions.create(
-            model=model,
+            model=llm.model,
             messages=[{"role": "user", "content": prompt}],
             temperature=0.7,
             max_tokens=1000,
+            extra_body=llm.extra_body,
         )
         raw = response.choices[0].message.content.strip()
 

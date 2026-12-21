@@ -1,12 +1,16 @@
 "use client";
 
-import Link from 'next/link';
-import { useEffect, useState } from 'react';
-import { api } from '@/lib/api';
-import { toast } from 'sonner';
-import { useRouter, usePathname } from 'next/navigation';
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { api } from "@/lib/api";
+import { toast } from "sonner";
+import { useRouter, usePathname } from "next/navigation";
 
-export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+export default function DashboardLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   const [isInitializing, setIsInitializing] = useState(true);
   const router = useRouter();
   const pathname = usePathname();
@@ -18,7 +22,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         router.push("/login");
         return;
       }
-      
+
       let key = localStorage.getItem("workspaceApiKey");
       try {
         if (!key) {
@@ -46,7 +50,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }, []);
 
   if (isInitializing) {
-    return <div className="flex h-screen items-center justify-center bg-background text-foreground">Initializing...</div>;
+    return (
+      <div className="flex h-screen items-center justify-center bg-background text-foreground">
+        Initializing...
+      </div>
+    );
   }
 
   const isActive = (path: string) => pathname === path;
@@ -64,22 +72,38 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       <aside className="w-64 border-r bg-card flex flex-col h-screen sticky top-0 justify-between">
         <div className="flex flex-col flex-1 overflow-y-auto">
           <div className="p-6">
-            <h1 className="text-xl font-bold tracking-tight text-primary">OutreachAgent</h1>
+            <h1 className="text-xl font-bold tracking-tight text-primary">
+              OutreachAgent
+            </h1>
           </div>
           <nav className="flex-1 px-4 space-y-1">
             <Link href="/dashboard" className={navLinkClass("/dashboard")}>
               Dashboard
             </Link>
-            <Link href="/dashboard/leads" className={navLinkClass("/dashboard/leads")}>
+            <Link
+              href="/dashboard/leads"
+              className={navLinkClass("/dashboard/leads")}
+            >
               Leads
             </Link>
-            <Link href="/dashboard/generation" className={navLinkClass("/dashboard/generation")}>
+            <Link
+              href="/dashboard/generation"
+              className={navLinkClass("/dashboard/generation")}
+            >
               Generation Queue
             </Link>
-            <Link href="/dashboard/followup" className={navLinkClass("/dashboard/followup")}>
-              Inbox & Follow-ups
-            </Link>
-            <Link href="/dashboard/templates" className={navLinkClass("/dashboard/templates")}>
+            {process.env.NEXT_PUBLIC_FOLLOWUPS_ENABLED === "true" && (
+              <Link
+                href="/dashboard/followup"
+                className={navLinkClass("/dashboard/followup")}
+              >
+                Inbox & Follow-ups
+              </Link>
+            )}
+            <Link
+              href="/dashboard/templates"
+              className={navLinkClass("/dashboard/templates")}
+            >
               Templates
             </Link>
           </nav>

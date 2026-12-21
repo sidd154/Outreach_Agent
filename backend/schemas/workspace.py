@@ -31,6 +31,10 @@ class WorkspaceUpdate(BaseModel):
     custom_instructions: Optional[str] = None
     openai_api_key: Optional[str] = None # Intercepted and encrypted
     openai_model: Optional[str] = None
+    llm_provider: Optional[str] = None
+    ollama_base_url: Optional[str] = None
+    ollama_api_key: Optional[str] = None # Intercepted and encrypted
+    ollama_model: Optional[str] = None
     resend_api_key: Optional[str] = None # Intercepted and encrypted in router
     resend_from_email: Optional[str] = None
     resend_from_name: Optional[str] = None
@@ -102,6 +106,10 @@ class WorkspaceResponse(WorkspaceBase):
     global_resend_active: bool = False
     openai_configured: bool = False
     openai_model: Optional[str] = None
+    llm_provider: Optional[str] = None
+    ollama_base_url: Optional[str] = None
+    ollama_model: Optional[str] = None
+    ollama_configured: bool = False
     
     smtp_host: Optional[str] = None
     smtp_port: Optional[int] = None

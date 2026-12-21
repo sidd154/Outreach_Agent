@@ -6,7 +6,7 @@ import logging
 from backend.config import settings
 from backend.models.workspace import Workspace
 from backend.agents import _call_openai, _safe_parse_json
-from backend.services.resend_sender import _decrypt
+from backend.services.llm import resolve_llm
 
 logger = logging.getLogger(__name__)
 
@@ -58,8 +58,12 @@ Brochure text:
 """
 
     try:
-        api_key = _decrypt(workspace.openai_api_key_encrypted) if workspace.openai_api_key_encrypted else None
-        raw = await _call_openai(prompt, max_tokens=800, api_key=api_key, model=workspace.openai_model)
+        llm = resolve_llm(workspace)
+        raw = await _call_openai(
+            prompt, max_tokens=800,
+            api_key=llm.api_key, model=llm.model, base_url=llm.base_url,
+            extra_body=llm.extra_body
+        )
         parsed = _safe_parse_json(raw)
         return parsed or {}
     except Exception as e:

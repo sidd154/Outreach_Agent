@@ -3,7 +3,7 @@ from typing import Optional
 from backend.models.reply import ReplyEvent
 from backend.models.workspace import Workspace
 from backend.agents import _call_openai_with_retry, _safe_parse_json
-from backend.services.resend_sender import _decrypt
+from backend.services.llm import resolve_llm
 
 @dataclass
 class ReplyClassification:
@@ -56,8 +56,12 @@ Output ONLY strictly valid JSON:
     user = f"Original Subject: {reply.subject}\nFrom: {reply.from_name or reply.from_email}\nBody: {reply.body_text[:2000]}"
 
     try:
-        api_key = _decrypt(workspace.openai_api_key_encrypted) if workspace.openai_api_key_encrypted else None
-        raw = await _call_openai_with_retry(system, user, max_tokens=800, api_key=api_key, model=workspace.openai_model)
+        llm = resolve_llm(workspace)
+        raw = await _call_openai_with_retry(
+            system, user, max_tokens=800,
+            api_key=llm.api_key, model=llm.model, base_url=llm.base_url,
+            extra_body=llm.extra_body
+        )
         parsed = _safe_parse_json(raw)
         if parsed:
             return ReplyClassification(
